@@ -339,6 +339,17 @@ def test_publish_updates_latest_and_appends_history(
     assert json.loads(published)["report_date"] == NEW_DATE
 
 
+def test_publish_refuses_rollback_to_an_older_report(publish_repo: tuple[Path, Path]) -> None:
+    repo, remote = publish_repo
+    seed_pages_branch(repo, remote, [INITIAL_DATE, NEW_DATE])
+    before = run_git(remote, "rev-parse", f"refs/heads/{PAGES_BRANCH}").stdout
+
+    with pytest.raises(RuntimeError, match="早于"):
+        publish_pages.main([])
+
+    assert run_git(remote, "rev-parse", f"refs/heads/{PAGES_BRANCH}").stdout == before
+
+
 def test_publish_no_changes_skips_push(
     publish_repo: tuple[Path, Path],
     capsys: pytest.CaptureFixture[str],

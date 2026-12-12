@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from src.indicators import limit_up_threshold
+from src.indicators import amount_ratio, limit_up_threshold
 
 @dataclass(frozen=True)
 class StrategyHit:
@@ -216,7 +216,7 @@ def build_strategy_features(
         return pd.DataFrame(columns=["code"])
 
     latest = history.groupby("code", as_index=False, sort=False).tail(1).copy()
-    latest["amount_ratio"] = latest["amount"] / latest["amount_ma20"].replace(0, pd.NA)
+    latest["amount_ratio"] = amount_ratio(latest["amount"], latest["amount_ma20"])
     latest["distance_ma20"] = (latest["close"] / latest["ma20"].replace(0, pd.NA) - 1).mul(100)
 
     if factors is not None and not factors.empty:

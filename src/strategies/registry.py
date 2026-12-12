@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from src.strategies.base import build_strategy_features
+from src.strategies.base import strategy_features
 from src.strategies.box_breakout import BoxBreakoutStrategy
 from src.strategies.double_bottom import DoubleBottomStrategy
 from src.strategies.first_pullback import FirstPullbackStrategy
@@ -216,18 +216,18 @@ def evaluate_enabled_strategies(
     parameters: dict[str, dict[str, object]] | None = None,
     max_scoring_hit_rate: float = 1.0,
     min_selectivity_multiplier: float = 1.0,
+    *,
+    features: pd.DataFrame | None = None,
 ) -> StrategyEvaluation:
     source_codes = factors["code"] if "code" in factors.columns else daily["code"]
     codes = pd.DataFrame({"code": sorted(set(source_codes.astype(str)))})
-    if codes.empty or not enabled:
-        return StrategyEvaluation(
-            aggregate=_empty_strategy_result(codes),
-            hits=pd.DataFrame(columns=STRATEGY_HIT_COLUMNS),
-        )
-
-    features = build_strategy_features(daily, report_date, factors)
+    features = strategy_features(daily, report_date, factors, features)
+    # 即便调用方提供全市场特征，命中数与命中率分母也必须来自同一股票池。
+    features = features.loc[features["code"].isin(codes["code"])]
     hits: list[pd.DataFrame] = []
     for key in dict.fromkeys(enabled):
+        if features.empty:
+            break
         strategy_cls = STRATEGY_REGISTRY.get(key)
         if strategy_cls is None:
             continue
@@ -239,7 +239,7 @@ def evaluate_enabled_strategies(
 
     if not hits:
         return StrategyEvaluation(
-            aggregate=_empty_strategy_result(codes),
+            aggregate=_merge_risk_inputs(_empty_strategy_result(codes), features),
             hits=pd.DataFrame(columns=STRATEGY_HIT_COLUMNS),
         )
 
@@ -347,14 +347,7 @@ def build_strategy_screener_data(
         }
     ).copy()
     details = ranked.drop_duplicates("code").copy()
-    # Strategy features are built from the full daily frame, so a strategy can
-    # hit a code that build_stock_pool filtered out (ST, halted, low liquidity,
-    # ...). Such a code is absent from `ranked`, so a left merge would leave its
-    # name/industry/total_score as NaN — the UI then shows a bare code with no
-    # name at the tail of each strategy. Drop those hits before merging so the
-    # screener only surfaces codes that are actually in the ranked pool.
-    selected = selected[selected["code"].isin(details["code"])]
-    selected = selected.merge(details, on="code", how="left")
+    selected = selected.merge(details, on="code", how="inner")
     selected = selected.sort_values(
         ["single_strategy_key", "single_strategy_score", "total_score"],
         ascending=[True, False, False],
@@ -386,6 +379,8 @@ def build_single_screener_pool(
     max_scoring_hit_rate: float = 1.0,
     min_selectivity_multiplier: float = 1.0,
     enabled: list[str] | None = None,
+    *,
+    features: pd.DataFrame | None = None,
 ) -> tuple[list[dict[str, object]], pd.DataFrame]:
     """评估全部内置策略，每策略预计算 Top 200 命中池，供单策略筛选页即时截断。
 
@@ -401,6 +396,7 @@ def build_single_screener_pool(
         parameters,
         max_scoring_hit_rate,
         min_selectivity_multiplier,
+        features=features,
     )
     return build_strategy_screener_data(
         evaluation.hits,

@@ -1,5 +1,6 @@
 import pandas as pd
 
+from src.strategies.base import build_strategy_features
 from src.strategies.registry import (
     SINGLE_SCREENER_POOL_SIZE,
     STRATEGY_REGISTRY,
@@ -114,15 +115,15 @@ def test_aggregate_carries_risk_inputs_from_feature_frame() -> None:
 
 
 def test_aggregate_risk_input_columns_present_when_no_hits() -> None:
-    # The no-hit / disabled branch must still expose the risk-input columns so
-    # downstream merges always find them; codes keep NA → risk_filter coerces to 0.
     daily = _strategy_daily()
     factors = pd.DataFrame([{"code": "000001"}])
 
-    result = run_enabled_strategies(daily, "2026-05-61", factors, [])
-
-    for column in ("return_5d", "return_10d", "distance_ma20", "volatility_20d"):
-        assert column in result.columns
+    for enabled in ([], ["sector_leader"]):
+        result = run_enabled_strategies(daily, "2026-05-61", factors, enabled)
+        assert result.loc[0, "strategy_hit_count"] == 0
+        for column in ("return_5d", "return_10d", "distance_ma20", "volatility_20d"):
+            assert column in result.columns
+            assert result.loc[0, column] > 0
 
 
 def test_run_enabled_strategies_returns_zero_when_disabled() -> None:
@@ -315,17 +316,7 @@ def test_single_screener_pool_respects_pool_size() -> None:
 
 
 def test_single_screener_pool_excludes_codes_outside_ranked() -> None:
-    # Regression: strategy features are built from the full daily frame, so a
-    # strategy can hit a code that build_stock_pool filtered out (ST, halted,
-    # low liquidity...). Such a code is absent from `ranked`, so the old
-    # `selected.merge(details, on="code", how="left")` produced rows whose
-    # name/industry/total_score were all NaN — the UI showed a bare code with
-    # no name at the tail of each strategy. The pool must only keep codes that
-    # are actually in `ranked`.
-    #
-    # We call build_strategy_screener_data directly with a small max_results so
-    # the out-of-pool code can actually land inside the truncated top-N (with
-    # the 200-row pool it would just be pushed past the cutoff and hide the bug).
+    # 即使复用全市场特征，池外命中也不能影响选择性折减或出现在筛选结果中。
     eligible_codes = [f"{index:06d}" for index in range(1, 11)]
     daily = _multi_code_daily(eligible_codes + ["000999"])
     factors = pd.DataFrame({"code": eligible_codes, "rps20": 92, "rps60": 88})
@@ -340,9 +331,17 @@ def test_single_screener_pool_excludes_codes_outside_ranked() -> None:
         daily, "2026-05-61", factors, ["ma_volume"]
     )
 
-    _catalog, results = build_strategy_screener_data(
+    assert set(evaluation.hits["code"]) == set(eligible_codes)
+    assert evaluation.hits["strategy_hit_rate"].eq(1.0).all()
+    cached = evaluate_enabled_strategies(
+        daily, "2026-05-61", factors, ["ma_volume"],
+        features=build_strategy_features(daily, "2026-05-61"),
+    )
+    pd.testing.assert_frame_equal(evaluation.hits, cached.hits)
+    catalog, results = build_strategy_screener_data(
         evaluation.hits, ranked, ["ma_volume"], max_results=20
     )
+    assert next(item for item in catalog if item["key"] == "ma_volume")["matched_count"] == 10
 
     # 000999 trended up like the others (ma_volume hits it) but is not in
     # `ranked` → it must not leak into the screener results.

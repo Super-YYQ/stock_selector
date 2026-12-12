@@ -7,7 +7,7 @@ from typing import Any
 import pandas as pd
 import yaml
 
-from src.strategies.base import build_strategy_features
+from src.strategies.base import strategy_features
 
 
 FORMULA_KEY = re.compile(r"^[a-z][a-z0-9_]{2,63}$")
@@ -215,13 +215,15 @@ def _comparison(frame: pd.DataFrame, condition: dict[str, Any]) -> pd.Series:
     return comparisons[operator].fillna(False)
 
 
-def _formula_frame(daily: pd.DataFrame, report_date: str, ranked: pd.DataFrame) -> pd.DataFrame:
-    features = build_strategy_features(daily, report_date, ranked)
+def _formula_frame(features: pd.DataFrame, ranked: pd.DataFrame) -> pd.DataFrame:
     if features.empty:
         return features
     details = ranked.drop_duplicates("code").copy()
+    # 排名完成后可能已补充更详细的行业说明。
+    if "industry" in details:
+        features = features.drop(columns="industry", errors="ignore")
     extra_columns = [column for column in details.columns if column == "code" or column not in features.columns]
-    return features.merge(details[extra_columns], on="code", how="left")
+    return features.merge(details[extra_columns], on="code", how="inner")
 
 
 def evaluate_custom_formulas(
@@ -229,13 +231,15 @@ def evaluate_custom_formulas(
     report_date: str,
     ranked: pd.DataFrame,
     config_path: str | Path,
+    *,
+    features: pd.DataFrame | None = None,
 ) -> tuple[list[dict[str, Any]], pd.DataFrame]:
     formulas = load_custom_formulas(config_path)
     empty = pd.DataFrame(columns=RESULT_COLUMNS)
     if not formulas or daily.empty or ranked.empty:
         return public_formula_catalog(formulas), empty
 
-    frame = _formula_frame(daily, report_date, ranked)
+    frame = _formula_frame(strategy_features(daily, report_date, ranked, features), ranked)
     counts: dict[str, int] = {}
     errors: dict[str, str] = {}
     selected_frames: list[pd.DataFrame] = []

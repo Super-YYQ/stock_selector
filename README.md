@@ -229,7 +229,7 @@ GitHub Pages 只部署 `site/` 中的静态报告，不上传 SQLite、日志或
 .\.venv\Scripts\python.exe scripts\publish_pages.py --dry-run
 ```
 
-如果脚本提示本地 `main` 落后或与远端分叉，请先处理 Git 状态；落后时执行 `git pull --ff-only` 后重新生成报告，脚本不会自动合并或执行非快进推送。
+自动任务在休市等未生成新报告的情况下跳过发布。手动发布和自动发布都会检查远端报告日期，防止历史重算把线上最新报告回退到较早日期。
 
 ## Docker 部署
 

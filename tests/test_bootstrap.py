@@ -32,6 +32,10 @@ def test_bootstrap_holds_one_lock_across_daily_and_publish(
 
     def fake_run(command, *, cwd, env=None):
         owner = json.loads(lock_path.read_text(encoding="utf-8"))
+        if not calls:
+            latest = tmp_path / "site/data/latest.json"
+            latest.parent.mkdir(parents=True)
+            latest.write_text(json.dumps({"snapshot_type": "close"}), encoding="utf-8")
         calls.append(
             {
                 "command": command,
@@ -53,6 +57,25 @@ def test_bootstrap_holds_one_lock_across_daily_and_publish(
     assert "主任务已退出，退出码：0" in status
     assert "主任务成功，开始发布 GitHub Pages 静态报告" in status
     assert "静态报告发布任务已退出，退出码：0" in status
+
+
+def test_bootstrap_skips_stale_report_after_market_closure(tmp_path: Path, monkeypatch, capsys) -> None:
+    latest = tmp_path / "site/data/latest.json"
+    latest.parent.mkdir(parents=True)
+    latest.write_text(json.dumps({"snapshot_type": "close", "report_date": "2026-11-23"}), encoding="utf-8")
+    monkeypatch.setattr(bootstrap, "ROOT", tmp_path)
+    monkeypatch.setattr(bootstrap, "ensure_environment", lambda: tmp_path / "python")
+    calls = []
+
+    def closed_session(command, *, cwd, env=None):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", closed_session)
+    args = argparse.Namespace(command="daily", date=None, snapshot="auto", publish=True)
+    assert bootstrap._execute(args) == 0
+    assert len(calls) == 1
+    assert "跳过发布" in capsys.readouterr().err
 
 
 def test_bootstrap_skips_publish_when_latest_is_provisional(

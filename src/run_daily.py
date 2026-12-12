@@ -33,6 +33,7 @@ from src.risk_filter import calculate_risk_penalties
 from src.run_lock import coordinated_run_lock
 from src.scoring import build_ranked_results, select_report_candidates
 from src.sector_score import build_market_board_daily, calculate_sector_scores, fill_market_board_industry, market_board
+from src.strategies.base import build_strategy_features
 from src.strategies.registry import (
     build_strategy_screener_data,
     build_single_screener_pool,
@@ -921,7 +922,8 @@ def _run_with_args(args: argparse.Namespace) -> Path | None:
             report_date,
         )
         character = calculate_stock_character_scores(stock_daily, report_date, stock_basic)
-        volume_price = calculate_volume_price_scores(stock_daily, report_date)
+        pool_daily = stock_daily[stock_daily["code"].isin(eligible["code"])]
+        volume_price = calculate_volume_price_scores(pool_daily, report_date)
 
         latest = _latest_stock_rows(stock_daily, report_date)
         factor_columns = ["code", "pct_chg", "turnover_rate"]
@@ -931,14 +933,16 @@ def _run_with_args(args: argparse.Namespace) -> Path | None:
         factors = factors.merge(sector_scores, on=["code", "industry"], how="left")
         factors = factors.merge(character, on="code", how="left")
         factors = factors.merge(volume_price, on="code", how="left")
+        features = build_strategy_features(pool_daily, report_date, factors)
         strategy_evaluation = evaluate_enabled_strategies(
-            stock_daily,
+            pool_daily,
             report_date,
             factors,
             config.strategies.enabled,
             config.strategies.parameters,
             config.strategies.max_scoring_hit_rate,
             config.strategies.min_selectivity_multiplier,
+            features=features,
         )
         factors = factors.merge(strategy_evaluation.aggregate, on="code", how="left")
         factors = _add_risk_inputs(factors)
@@ -963,7 +967,7 @@ def _run_with_args(args: argparse.Namespace) -> Path | None:
             config.strategies.top_per_strategy,
         )
         single_screener_catalog, single_screener_results = build_single_screener_pool(
-            stock_daily,
+            pool_daily,
             report_date,
             factors,
             ranked,
@@ -971,15 +975,17 @@ def _run_with_args(args: argparse.Namespace) -> Path | None:
             config.strategies.max_scoring_hit_rate,
             config.strategies.min_selectivity_multiplier,
             enabled=config.single_screener.enabled,
+            features=features,
         )
         custom_strategies: list[dict[str, Any]] = []
         custom_strategy_results = pd.DataFrame()
         try:
             custom_strategies, custom_strategy_results = evaluate_custom_formulas(
-                stock_daily,
+                pool_daily,
                 report_date,
                 ranked,
                 Path("config") / "custom_strategies.yml",
+                features=features,
             )
             logger.info(
                 "自定义公式筛选完成：%s 个公式，%s 条命中记录",

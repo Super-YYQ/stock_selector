@@ -63,23 +63,13 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _latest_report_is_provisional() -> bool:
-    """仅当 site/data/latest.json 成功解析为 dict 且为盘中临时快照时返回 True。
-
-    任何读取或解析失败都返回 False（fail-open，照常发布），这样测试里
-    subprocess.run 被 mock 不会真正写出该文件时仍能进入发布，也将运维中
-    的瞬时读取错误转化为不丢发布，避免悄悄吞掉应当发布的正式报告。"""
-    path = ROOT / LATEST_REPORT_PATH
+def _report_version() -> tuple[int, int] | None:
+    """生成器原子替换 latest.json，休市跳过时文件保持不变。"""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    if bool(data.get("is_provisional")):
-        return True
-    snapshot_type = data.get("snapshot_type")
-    return isinstance(snapshot_type, str) and snapshot_type == "intraday"
+        info = (ROOT / LATEST_REPORT_PATH).stat()
+    except FileNotFoundError:
+        return None
+    return info.st_ino, info.st_mtime_ns
 
 
 def _execute(args: argparse.Namespace, child_env: dict[str, str] | None = None) -> int:
@@ -98,11 +88,17 @@ def _execute(args: argparse.Namespace, child_env: dict[str, str] | None = None) 
             command.extend(["--date", args.date])
         command.extend(["--snapshot", args.snapshot])
 
+    auto_publish = args.publish and args.command in {"daily", "init"}
+    previous = _report_version() if auto_publish else None
     _status(f"开始执行主任务：{' '.join(command)}")
     result = subprocess.run(command, cwd=ROOT, env=child_env)
     _status(f"主任务已退出，退出码：{result.returncode}")
-    if result.returncode == 0 and args.publish and args.command in {"daily", "init"}:
-        if _latest_report_is_provisional():
+    if result.returncode == 0 and auto_publish:
+        if _report_version() == previous:
+            _status("跳过发布：本次任务未生成新报告")
+            return 0
+        latest = json.loads((ROOT / LATEST_REPORT_PATH).read_text(encoding="utf-8"))
+        if latest.get("is_provisional") or latest.get("snapshot_type") == "intraday":
             _status("跳过发布：当前为盘中临时快照（intraday），不作为正式报告发布")
             return result.returncode
         _status("主任务成功，开始发布 GitHub Pages 静态报告")

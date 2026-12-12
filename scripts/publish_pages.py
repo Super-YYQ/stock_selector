@@ -364,6 +364,14 @@ def _main_unlocked(argv: Sequence[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="publish-pages-") as tmp:
         workdir = Path(tmp) / "pages"
         _prepare_pages_worktree(remote_url, args.branch, workdir)
+        published = workdir / "data/latest.json"
+        if published.exists():
+            latest = _read_json(published)
+            published_date = str(latest.get("report_date") or "") if isinstance(latest, dict) else ""
+            if not DATE_RE.fullmatch(published_date):
+                raise RuntimeError("远端 latest.json 缺少有效报告日期，已停止发布")
+            if snapshot.report_date < published_date:
+                raise RuntimeError(f"本地报告 {snapshot.report_date} 早于已发布报告 {published_date}，已停止发布")
         _backfill_and_prune_history(workdir, _history_days())
         _validate_history_immutability(workdir, snapshot.report_date)
         _sync_site_to_pages(workdir)

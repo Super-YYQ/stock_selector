@@ -14,6 +14,11 @@ def moving_average(series: pd.Series, window: int) -> pd.Series:
     return series.rolling(window=window, min_periods=1).mean()
 
 
+def amount_ratio(amount: pd.Series, average: pd.Series) -> pd.Series:
+    # 连续停牌时均额为零，倍数保留为数值型缺失，不能作为放量信号。
+    return pd.to_numeric(amount, errors="coerce").astype(float) / average.where(average.gt(0))
+
+
 def add_returns(df: pd.DataFrame, periods: Sequence[int] = (5, 10, 20, 60)) -> pd.DataFrame:
     result = df.sort_values(["code", "trade_date"]).copy()
     for period in periods:

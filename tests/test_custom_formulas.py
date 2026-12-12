@@ -71,6 +71,19 @@ def test_custom_formula_evaluates_safe_conditions(tmp_path: Path) -> None:
     assert results.iloc[0]["custom_reason"].startswith("命中公式：")
 
 
+def test_formula_does_not_return_filtered_stocks_without_ranked_details(tmp_path: Path) -> None:
+    config = tmp_path / "custom_strategies.yml"
+    _write_config(config)
+    config.write_text(config.read_text(encoding="utf-8").replace("value: 80", "value: 0"), encoding="utf-8")
+    daily = _structure_daily()
+    ranked = pd.DataFrame([{"code": "000001", "name": "入池", "total_score": 80}])
+
+    catalog, results = evaluate_custom_formulas(daily, daily["trade_date"].max(), ranked, config)
+
+    assert catalog[0]["matched_count"] == 1
+    assert results["code"].tolist() == ["000001"]
+
+
 def test_custom_formula_enabled_update_rejects_unknown_keys(tmp_path: Path) -> None:
     config = tmp_path / "custom_strategies.yml"
     _write_config(config)
