@@ -26,7 +26,6 @@ TDX_PRICE_BASIS = "tdx_unadjusted_v1"
 DEFAULT_TDX_HOSTS: tuple[tuple[str, str, int], ...] = tuple(
     (host, host, 7709)
     for host in (
-        "139.9.52.158",
         "103.251.85.94",
         "58.67.221.146",
         "59.36.5.11",
@@ -53,6 +52,7 @@ DEFAULT_TDX_HOSTS: tuple[tuple[str, str, int], ...] = tuple(
         "117.34.114.18",
         "117.34.114.20",
         "117.34.114.30",
+        "139.9.52.158",
     )
 )
 
